@@ -37,7 +37,8 @@ The two never overlap because the `smoothing` check gates them, but any refactor
 
 Live input is disabled entirely in the editor (`:281-282`). Instead:
 
-- **A preview animation plays automatically.** After a 150ms debounce, a 2000ms cycle runs once: a full circle in `mouse` mode, a sine-eased 0→1→0 sweep in `scroll` mode (`:196-227`). It re-triggers whenever `layerSettings` or `mode` changes, so the author sees the effect of an edit immediately. The preview writes transforms directly and **bypasses smoothing** on purpose — the comment at `:210` says so.
+- **A preview animation replays after an edit.** After a 150ms debounce, a 2000ms cycle runs once: a full circle in `mouse` mode, a sine sweep 0→1→0→−1→0 in `scroll` mode. It is keyed on the *values* of `mode` and the per-layer speeds (`previewKey`), not on prop identities, and it does not play on mount. The editor re-renders the component with fresh prop arrays while the canvas is resized; keying on identities replayed the preview on every one of those and made the layers blink. The preview writes transforms directly and **bypasses smoothing** on purpose.
+- **Layers are redrawn in place before paint**, at `lastPositionRef`, after every render (a layout effect with no deps) and when the wrapper resizes (`ResizeObserver`), since the auto scale depends on the wrapper size. This must stay a layout effect: the editor can remount the component while the canvas is resized, a new element has no transform, and painting it once without one makes the layer jump for a frame.
 - **Non-selected layers dim to 20% opacity** while a child is selected (`INACTIVE_LAYER_OPACITY`, `:322-327`), and the selected layer's transform is cleared so it sits at rest while being edited (`:92-99`).
 
 ## Working on this
