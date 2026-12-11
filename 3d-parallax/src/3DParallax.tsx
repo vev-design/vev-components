@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from "react";
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from "react";
 import styles from "./3DParallax.module.css";
 import { registerVevComponent, useEditorState, WidgetNode } from "@vev/react";
 import { LayerField, LayerSettings, defaultSpeedForLayer } from "./LayerField";
@@ -32,6 +32,10 @@ const SMOOTHING_FACTORS: Record<Smoothing, number> = {
 /** Threshold below which we snap to target to avoid infinite micro-lerps */
 const LERP_EPSILON = 0.001;
 
+/** Layout effect in the browser, plain effect during server rendering */
+const useIsomorphicLayoutEffect =
+  typeof window !== "undefined" ? useLayoutEffect : useEffect;
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
@@ -60,11 +64,6 @@ function calculateAutoScale(
   return Math.max(scaleX, scaleY);
 }
 
-/** Sine-based easing for a full 0→1→0 cycle */
-function easeFullCycle(t: number): number {
-  return 0.5 - 0.5 * Math.cos(t * Math.PI * 2);
-}
-
 const Parallax3D = ({
   children = [],
   mode = "scroll",
@@ -84,8 +83,12 @@ const Parallax3D = ({
   const currentRef = useRef({ x: 0, y: 0 });
   const smoothRafRef = useRef<number | null>(null);
 
+  // Last position written to the layers, so they can be redrawn in place
+  const lastPositionRef = useRef({ x: 0, y: 0 });
+
   const renderTransform = useCallback(
     (x: number, y: number) => {
+      lastPositionRef.current = { x, y };
       const wrapper = wrapperRef.current;
       children.forEach((childKey, index) => {
         const el = layerRefs.current[index];
@@ -126,6 +129,32 @@ const Parallax3D = ({
       activeContentChild,
     ]
   );
+
+  const renderTransformRef = useRef(renderTransform);
+  renderTransformRef.current = renderTransform;
+
+  // Redraw in place after every render, before the browser paints. The editor
+  // can remount the component while the canvas is resized, and a new element
+  // has no transform: painting it once without one makes the layer jump for a
+  // frame. Rewriting unchanged transforms is harmless.
+  useIsomorphicLayoutEffect(() => {
+    const { x, y } = lastPositionRef.current;
+    renderTransformRef.current(x, y);
+  });
+
+  // Auto scale depends on the wrapper size, so redraw in place when it resizes.
+  // Observed from a layout effect so the first measurement lands before paint.
+  useIsomorphicLayoutEffect(() => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper || typeof ResizeObserver === "undefined") return;
+
+    const observer = new ResizeObserver(() => {
+      const { x, y } = lastPositionRef.current;
+      renderTransformRef.current(x, y);
+    });
+    observer.observe(wrapper);
+    return () => observer.disconnect();
+  }, []);
 
   // Start or continue the smoothing rAF loop
   const startSmoothLoop = useCallback(() => {
@@ -195,8 +224,29 @@ const Parallax3D = ({
     }
   }, []);
 
+  // The preview replays only when a setting that changes the motion changes.
+  // It is keyed on values, not identities: the editor re-renders the component
+  // with fresh prop arrays while the canvas is resized, and replaying on each
+  // of those made the layers jump.
+  const previewKey = [
+    mode,
+    ...children.map((_, index) =>
+      getLayerSpeed(layerSettings, index, children.length)
+    ),
+  ].join("|");
+  const lastPreviewKeyRef = useRef<string | null>(null);
+
   useEffect(() => {
-    if (!editorDisabled) return;
+    if (!editorDisabled) {
+      cancelPreview();
+      lastPreviewKeyRef.current = null;
+      return;
+    }
+
+    // Nothing to show on mount; only replay after an edit
+    const previousKey = lastPreviewKeyRef.current;
+    lastPreviewKeyRef.current = previewKey;
+    if (previousKey === null || previousKey === previewKey) return;
 
     cancelPreview();
     previewCancelledRef.current = false;
@@ -213,24 +263,26 @@ const Parallax3D = ({
 
         if (mode === "mouse") {
           // Preview bypasses smoothing — directly renders for crisp preview
-          renderTransform(Math.cos(angle), Math.sin(angle));
+          renderTransformRef.current(Math.cos(angle), Math.sin(angle));
         } else {
-          renderTransform(0, 1 - 2 * easeFullCycle(t));
+          // Starts and ends at rest, sweeping through both extremes
+          renderTransformRef.current(0, Math.sin(angle));
         }
 
         if (t < 1) {
           previewRafRef.current = requestAnimationFrame(tick);
         } else {
           previewRafRef.current = null;
-          renderTransform(0, 0);
+          renderTransformRef.current(0, 0);
         }
       };
 
       previewRafRef.current = requestAnimationFrame(tick);
     }, PREVIEW_DEBOUNCE_MS);
 
-    return cancelPreview;
-  }, [editorDisabled, layerSettings, mode, renderTransform, cancelPreview]);
+  }, [editorDisabled, previewKey, cancelPreview]);
+
+  useEffect(() => cancelPreview, [cancelPreview]);
 
   // ── Live parallax ─────────────────────────────────────────────────────────
 
