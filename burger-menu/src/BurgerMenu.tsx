@@ -15,6 +15,9 @@ import icon from './icon.svg';
 
 type Docking = 'left' | 'right' | 'top' | 'bottom';
 
+// 'opening' and 'closing' last as long as their animation. 'open' has no animation.
+type Phase = 'closed' | 'opening' | 'open' | 'closing';
+
 type MenuItem = {
   key: string;
   title: string;
@@ -160,7 +163,7 @@ const BurgerMenu = ({
   const storePkg = useGlobalStore((state: any) => state.pkg?.[model?.type], [model?.type]);
   const [domPkg, setDomPkg] = useState('');
   const [open, setOpen] = useState(false);
-  const [phase, setPhase] = useState<'closed' | 'open' | 'closing'>('closed');
+  const [phase, setPhase] = useState<Phase>('closed');
   const toggleRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -187,13 +190,18 @@ const BurgerMenu = ({
   const pkgClass = storePkg ? `pkg-${storePkg}` : domPkg;
 
   useEffect(() => {
-    if (isOpen) setPhase('open');
+    if (isOpen) setPhase((phase) => (phase === 'open' ? 'open' : 'opening'));
     else setPhase((phase) => (phase === 'closed' ? 'closed' : 'closing'));
   }, [isOpen]);
 
+  // Drop the animation class when the open animation ends. Portal re-attaches its element to
+  // the page on every render, and that restarts any CSS animation still set on the content. A
+  // render while the drawer is open would replay the open animation, so the drawer would blink.
+  // Hovering a link does this, because Link then loads the page and the app state changes.
   useEffect(() => {
-    if (phase !== 'closing') return;
-    const timer = window.setTimeout(() => setPhase('closed'), ANIMATION_MS);
+    if (phase !== 'opening' && phase !== 'closing') return;
+    const next = phase === 'opening' ? 'open' : 'closed';
+    const timer = window.setTimeout(() => setPhase(next), ANIMATION_MS);
     return () => window.clearTimeout(timer);
   }, [phase]);
 
@@ -224,7 +232,7 @@ const BurgerMenu = ({
   // The portal renders its content and attaches it to the page a few frames after opening, so
   // wait until the close button is in the document before moving focus to it.
   useEffect(() => {
-    if (phase !== 'open' || !focusOnOpen.current) return;
+    if ((phase !== 'opening' && phase !== 'open') || !focusOnOpen.current) return;
     let timer = 0;
     const focusClose = () => {
       const button = closeRef.current;
@@ -258,9 +266,10 @@ const BurgerMenu = ({
   };
 
   const dockClass = DOCK_CLASS[docking] || styles.left;
-  // Keep the closing class after the animation ends. The portal hides its content a few frames
-  // after the phase turns 'closed', and the open class would show the drawer for those frames.
-  const phaseClass = phase === 'open' ? styles.open : styles.closing;
+  // Keep the closing class after the close animation ends. The portal hides its content a few
+  // frames after the phase turns 'closed', and without the class the drawer would show fully
+  // open for those frames.
+  const phaseClass = phase === 'opening' ? styles.opening : phase === 'open' ? '' : styles.closing;
 
   return (
     <>

@@ -236,8 +236,9 @@
   color: #666;
 }
 
-/* Open and close animations */
-.open .backdrop {
+/* Open and close animations. An open drawer has neither class: Portal re-attaches its element on
+   every render, which would replay an animation that is still set. */
+.opening .backdrop {
   animation: fadeIn 350ms ease both;
 }
 
@@ -245,7 +246,7 @@
   animation: fadeIn 350ms ease reverse both;
 }
 
-.left.open .panel {
+.left.opening .panel {
   animation: fromLeft 350ms ease both;
 }
 
@@ -253,7 +254,7 @@
   animation: fromLeft 350ms ease reverse both;
 }
 
-.right.open .panel {
+.right.opening .panel {
   animation: fromRight 350ms ease both;
 }
 
@@ -261,7 +262,7 @@
   animation: fromRight 350ms ease reverse both;
 }
 
-.top.open .panel {
+.top.opening .panel {
   animation: fromTop 350ms ease both;
 }
 
@@ -269,7 +270,7 @@
   animation: fromTop 350ms ease reverse both;
 }
 
-.bottom.open .panel {
+.bottom.opening .panel {
   animation: fromBottom 350ms ease both;
 }
 
